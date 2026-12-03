@@ -17,7 +17,7 @@ Code de retour 0 si tout est conforme (CTest, label net).
 
 Exemple :
   net_qemu.py --qemu qemu-system-arm --machine mps2-an386 --kernel lepton.elf \
-              --ftp-file /usr/etc/.boot --ftp-reference sys/user/tauon-basic/etc/qemu-mps2-an386/.boot
+              --ftp-file /usr/etc/.boot --ftp-reference sys/user/lepton-basic/etc/qemu-mps2/.boot
 """
 import argparse
 import ftplib
