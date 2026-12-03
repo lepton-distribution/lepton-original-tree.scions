@@ -48,13 +48,15 @@ add_test(NAME host.mklepton
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/mklepton_check.cmake)
 
 # --- mklepton : format XML 2 (ENV-4) — versions refusées, dimensionnement automatique de cpufs ---
+# Jeu Olimex du test host.mklepton, resté dans le noyau : test autonome (EP-3, T10 ; XML QEMU repris
+# par le greffon projet lepton-basic).
 add_test(NAME host.mklepton_format
          COMMAND ${CMAKE_COMMAND}
                  -DMKLEPTON=$<TARGET_FILE:mklepton> -DUFS_CHECK=$<TARGET_FILE:test_ufs_check>
                  -DSRC=${CMAKE_SOURCE_DIR}
-                 -DXML=sys/user/tauon-basic/etc/mkconf_tauon_basic_qemu_mps2.xml
-                 -DCPU_FREQ=25000000
-                 -DKERNEL_CONFIG_HEADER=sys/root/src/kernel/dev/bsp/qemu-mps2-an386/include/user_kernel_mkconf.h
+                 -DXML=sys/user/tauon-basic/etc/mkconf_tauon_basic_lwip_stm32f4-olimex-p407.xml
+                 -DCPU_FREQ=80000000
+                 -DKERNEL_CONFIG_HEADER=sys/user/tauon-basic/src/arch/olimex-stm32-p407/kernel_mkconf/include/user_kernel_mkconf.h
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/mklepton_format
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/mklepton_format_check.cmake)
 
