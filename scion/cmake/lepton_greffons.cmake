@@ -169,6 +169,15 @@ function(_lepton_greffon_lire fichier)
   _lepton_json(remplacants_forts ARRAY "${json}" ${fichier} remplacants_forts)
   _lepton_json(demarrage ARRAY "${json}" ${fichier} demarrage)
   _lepton_json(openocd ARRAY "${json}" ${fichier} openocd)
+  _lepton_json(openocd_cible ARRAY "${json}" ${fichier} openocd_cible)   # EP-5 : cible seule
+  string(JSON t ERROR_VARIABLE err TYPE "${json}" sonde)                 # GRF-3 : texte ou liste (EP-5)
+  if(err)
+    set(sonde)
+  elseif(t STREQUAL "ARRAY")
+    _lepton_json(sonde ARRAY "${json}" ${fichier} sonde)
+  else()
+    _lepton_json(sonde STRING "${json}" ${fichier} sonde)
+  endif()
   foreach(champ famille coeur abi_flottante entete_config_noyau script_liens)
     _lepton_json(${champ} STRING "${json}" ${fichier} ${champ})
   endforeach()
@@ -254,7 +263,7 @@ function(_lepton_greffon_lire fichier)
     set(${p}_${P}_DRAPEAUX "${${portee}_drapeaux}" PARENT_SCOPE)
     set(${p}_${P}_INCLUSIONS "${${portee}_inclusions}" PARENT_SCOPE)
   endforeach()
-  foreach(champ coeurs vecteurs remplacants_forts demarrage openocd famille coeur abi_flottante
+  foreach(champ coeurs vecteurs remplacants_forts demarrage openocd openocd_cible sonde famille coeur abi_flottante
           entete_config_noyau script_liens frequence_cpu qemu_machine tests)
     string(TOUPPER ${champ} C)
     set(${p}_${C} "${${champ}}" PARENT_SCOPE)
@@ -337,12 +346,54 @@ adapter serial ${serie}
   set(${sortie} ${cfg} PARENT_SCOPE)
 endfunction()
 
+# _lepton_sonde_composee(<sortie> <nom>) : EP-5 (PA-E10 du chantier espace-projet). Sonde choisie par
+# LEPTON_BOARD_PROBE (vide : première sonde du champ sonde, la sonde intégrée), hors de la liste :
+# erreur. BSP à champ openocd_cible : <sortie> = ${CMAKE_BINARY_DIR}/openocd-<nom>-<sonde>.cfg,
+# générée, qui source l'interface du noyau (debug/openocd/sonde-<sonde>.cfg) puis la cible ; sans
+# openocd_cible : <sortie> vide (cfg du champ openocd, sonde intégrée seule). Pose
+# LEPTON_BOARD_SONDE (sonde retenue) dans la portée de l'appelant.
+function(_lepton_sonde_composee sortie nom)
+  set(b LEPTON_GREFFON_${nom})
+  set(LEPTON_BOARD_PROBE "" CACHE STRING
+      "Sonde de la carte parmi celles du BSP (champ sonde : stlink, cmsis-dap, jlink ; vide : la première)")
+  set(sondes ${${b}_SONDE})
+  list(GET sondes 0 sonde)
+  if(NOT "${LEPTON_BOARD_PROBE}" STREQUAL "")
+    if(NOT LEPTON_BOARD_PROBE IN_LIST sondes)
+      message(FATAL_ERROR "LEPTON_BOARD_PROBE « ${LEPTON_BOARD_PROBE} » : sonde non admise par le BSP "
+                          "${nom} (${sondes})")
+    endif()
+    set(sonde ${LEPTON_BOARD_PROBE})
+  endif()
+  set(LEPTON_BOARD_SONDE ${sonde} PARENT_SCOPE)
+  set(${sortie} "" PARENT_SCOPE)
+  if(NOT ${b}_OPENOCD_CIBLE)
+    return()
+  endif()
+  set(interface ${CMAKE_SOURCE_DIR}/debug/openocd/sonde-${sonde}.cfg)
+  if(NOT EXISTS ${interface})
+    message(FATAL_ERROR "interface de sonde absente : ${interface} (sonde ${sonde} du BSP ${nom})")
+  endif()
+  set(sources "source {${interface}}\n")
+  foreach(fichier IN LISTS ${b}_OPENOCD_CIBLE)
+    _lepton_greffon_fichier(cible ${nom} ${fichier})
+    string(APPEND sources "source {${LEPTON_SRC}/${cible}}\n")
+  endforeach()
+  set(cfg ${CMAKE_BINARY_DIR}/openocd-${nom}-${sonde}.cfg)
+  file(CONFIGURE OUTPUT ${cfg} @ONLY CONTENT
+"# généré par cmake/lepton_greffons.cmake du noyau (sonde ${sonde}, LEPTON_BOARD_PROBE ; EP-5) : ne pas éditer
+${sources}")
+  set(${sortie} ${cfg} PARENT_SCOPE)
+endfunction()
+
 # lepton_greffons_carte(<nom>) : carte décrite par le manifeste BSP <nom> et sa famille. Pose
 # LEPTON_BOARD_FAMILLE, LEPTON_BOARD_MEMORY_LD, LEPTON_BOARD_CPU_FREQ,
 # LEPTON_BOARD_KERNEL_CONFIG_HEADER (relatif au trunk, pour mklepton), LEPTON_QEMU_MACHINE,
 # LEPTON_BOARD_OPENOCD_CFG (cfg OpenOCD de la cible flash et des tests : champ openocd, un seul
 # fichier, ou cfg générée si LEPTON_BOARD_PROBE_SERIAL est posée), LEPTON_BOARD_OPENOCD_CFG_BSP
-# (champ openocd seul, sans numéro de sonde : base d'une cfg propre au BSP, ex. carte paire),
+# (sans numéro de sonde : champ openocd, ou, BSP à openocd_cible, cfg composée de l'interface de la
+# sonde LEPTON_BOARD_PROBE et de la cible, EP-5 ; base d'une cfg propre au BSP, ex. carte paire),
+# LEPTON_BOARD_SONDE (sonde retenue),
 # LEPTON_BOARD_DEMARRAGE_SOURCES (OBJECT bsp_demarrage), LEPTON_BOARD_OBJECT_SOURCES (vecteurs et
 # remplaçants forts de la famille, OBJECT bsp_objets) et LEPTON_BOARD_CMAKE (CMakeLists.txt
 # facultatif du BSP : paramètres hors manifeste, PA-7 Q3, à inclure par l'appelant).
@@ -383,10 +434,17 @@ function(lepton_greffons_carte nom)
   endif()
   set(LEPTON_BOARD_OPENOCD_CFG PARENT_SCOPE)
   set(LEPTON_BOARD_OPENOCD_CFG_BSP PARENT_SCOPE)
+  set(LEPTON_BOARD_SONDE PARENT_SCOPE)
   if(n EQUAL 1)
     _lepton_greffon_fichier(cfg ${nom} ${${b}_OPENOCD})
-    set(LEPTON_BOARD_OPENOCD_CFG_BSP ${LEPTON_SRC}/${cfg} PARENT_SCOPE)
-    _lepton_sonde_cfg(cfg ${nom} ${LEPTON_SRC}/${cfg})
+    set(cfg_bsp ${LEPTON_SRC}/${cfg})
+    _lepton_sonde_composee(composee ${nom})
+    if(composee)
+      set(cfg_bsp ${composee})
+    endif()
+    set(LEPTON_BOARD_SONDE ${LEPTON_BOARD_SONDE} PARENT_SCOPE)
+    set(LEPTON_BOARD_OPENOCD_CFG_BSP ${cfg_bsp} PARENT_SCOPE)
+    _lepton_sonde_cfg(cfg ${nom} ${cfg_bsp})
     set(LEPTON_BOARD_OPENOCD_CFG ${cfg} PARENT_SCOPE)
   endif()
   set(demarrage)

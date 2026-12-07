@@ -141,6 +141,43 @@ add_custom_command(TARGET lepton POST_BUILD
              ${CMAKE_BINARY_DIR}/lepton.occupation.txt
   VERBATIM)
 
+# --- référence des tests réseau (H9, EP-5) : sans LEPTON_NET_TEST_FTP_REFERENCE posée par le BSP, source
+# du fichier de l'invité LEPTON_NET_TEST_FTP_FILE (/usr/<répertoire>/<nom>, image montée sous /usr) =
+# src_file de l'entrée <file name="<nom>" … dest_path="<répertoire>"> du mkconf de la carte, relatif au
+# trunk ; aucune entrée : erreur si la pile réseau est active (tests réseau déclarés plus bas).
+if(LEPTON_NET_TEST_FTP_FILE AND NOT LEPTON_NET_TEST_FTP_REFERENCE)
+  if(NOT LEPTON_NET_TEST_FTP_FILE MATCHES "^/usr/(.+)/([^/]+)$")
+    message(FATAL_ERROR "LEPTON_NET_TEST_FTP_FILE « ${LEPTON_NET_TEST_FTP_FILE} » : "
+                        "/usr/<répertoire>/<fichier> attendu")
+  endif()
+  set(ftp_dir ${CMAKE_MATCH_1})
+  set(ftp_name ${CMAKE_MATCH_2})
+  foreach(l IN LISTS mkconf_lines)
+    if(l MATCHES "<file[ \t]" AND l MATCHES "[ \t]name=\"([^\"]*)\"")
+      set(ftp_n ${CMAKE_MATCH_1})
+      set(ftp_d)
+      set(ftp_s)
+      if(l MATCHES "dest_path=\"([^\"]*)\"")
+        set(ftp_d ${CMAKE_MATCH_1})
+      endif()
+      if(l MATCHES "src_file=\"([^\"]*)\"")
+        set(ftp_s ${CMAKE_MATCH_1})
+      endif()
+      if(ftp_n STREQUAL ftp_name AND ftp_d STREQUAL ftp_dir AND ftp_s)
+        set(LEPTON_NET_TEST_FTP_REFERENCE ${ftp_s})
+        break()
+      endif()
+    endif()
+  endforeach()
+  if(LEPTON_NET_TEST_FTP_REFERENCE)
+    message(STATUS "test réseau : ${LEPTON_NET_TEST_FTP_FILE} comparé à ${LEPTON_NET_TEST_FTP_REFERENCE} "
+                   "(${LEPTON_BOARD_MKCONF})")
+  elseif(LEPTON_NET_STACK)
+    message(FATAL_ERROR "LEPTON_NET_TEST_FTP_FILE ${LEPTON_NET_TEST_FTP_FILE} : aucune entrée "
+                        "<file name=\"${ftp_name}\" dest_path=\"${ftp_dir}\"> dans ${LEPTON_BOARD_MKCONF}")
+  endif()
+endif()
+
 # --- carte réelle (étape 5) : flash par OpenOCD, test de fumée sur le port série (label board) --
 if(LEPTON_BOARD_OPENOCD_CFG)
   find_program(LEPTON_OPENOCD openocd)
