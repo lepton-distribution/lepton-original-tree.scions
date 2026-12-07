@@ -315,20 +315,58 @@ function(_lepton_greffon_fichier sortie nom fichier)
 endfunction()
 
 # _lepton_sonde_cfg(<sortie> <nom> <cfg du BSP>) : sonde choisie par son numéro de série (ENV-45,
-# PA-77), pour tout BSP à champ openocd. LEPTON_BOARD_PROBE_SERIAL vide : <sortie> = cfg du BSP
-# (première sonde trouvée). Posée : <sortie> = ${CMAKE_BINARY_DIR}/openocd-<nom>.cfg, générée, qui
-# annonce le numéro, source la cfg du BSP et y ajoute « adapter serial » (ST-LINK et CMSIS-DAP,
-# OpenOCD 0.12.0). LEPTON_BOARD_STLINK_SERIAL (ancien nom, BSP nucleo-wl55jc1) : alias transitoire.
+# PA-77 ; EP-6, PA-E12), pour tout BSP à champ openocd. Numéro, par ordre de priorité :
+# 1. LEPTON_BOARD_PROBE_SERIAL (-D ; noyau utilisé sans lepton, bancs) ; LEPTON_BOARD_STLINK_SERIAL
+#    (ancien nom, BSP nucleo-wl55jc1) : alias transitoire ;
+# 2. première carte du BSP <nom> pour la sonde LEPTON_BOARD_SONDE dans le fichier de sondes du poste
+#    LEPTON_POSTE_SONDES (défaut <trunk>/../.lepton/sondes.cmake, non versionné, écrit par l'outil de
+#    l'espace : set(LEPTON_POSTE_SONDES_<bsp> "<sonde>|<numéro>|<carte>;…"), ordre des cartes) ; le
+#    fichier change : nouvelle configuration (fichier inclus, suivi par CMake) ;
+# 3. aucun : <sortie> = cfg du BSP (première sonde trouvée).
+# Numéro trouvé : <sortie> = ${CMAKE_BINARY_DIR}/openocd-<nom>.cfg, générée, qui annonce le numéro et
+# sa provenance, source la cfg du BSP et y ajoute « adapter serial » (ST-LINK et CMSIS-DAP, OpenOCD
+# 0.12.0). Pose LEPTON_BOARD_PROBE_SERIALS dans la portée de l'appelant : numéro retenu en tête, puis
+# ceux des autres cartes du BSP pour cette sonde (tests à deux cartes : carte paire).
 function(_lepton_sonde_cfg sortie nom cfg_bsp)
   set(LEPTON_BOARD_PROBE_SERIAL "" CACHE STRING
-      "Numéro de série de la sonde de la carte (adapter serial d'OpenOCD ; vide : première sonde trouvée)")
+      "Numéro de série de la sonde de la carte (adapter serial d'OpenOCD ; vide : fichier de sondes du poste, sinon première sonde trouvée)")
+  set(LEPTON_POSTE_SONDES "${CMAKE_SOURCE_DIR}/../.lepton/sondes.cmake" CACHE FILEPATH
+      "Fichier de sondes du poste (cartes par BSP, écrit par lepton generate ; absent : aucune carte)")
+  set(series)
+  set(cartes)
+  if(EXISTS "${LEPTON_POSTE_SONDES}")
+    include("${LEPTON_POSTE_SONDES}")   # fichier inclus : dépendance de configuration posée par CMake
+    foreach(entree IN LISTS LEPTON_POSTE_SONDES_${nom})
+      string(REPLACE "|" ";" champs "${entree}")
+      list(LENGTH champs n)
+      if(NOT n EQUAL 3)
+        message(FATAL_ERROR "${LEPTON_POSTE_SONDES} : entrée « ${entree} » de LEPTON_POSTE_SONDES_${nom}, "
+                            "« <sonde>|<numéro>|<carte> » attendu (lepton generate le régénère)")
+      endif()
+      list(GET champs 0 s)
+      if(s STREQUAL "${LEPTON_BOARD_SONDE}")
+        list(GET champs 1 numero)
+        list(GET champs 2 carte)
+        list(APPEND series ${numero})
+        list(APPEND cartes ${carte})
+      endif()
+    endforeach()
+  endif()
   set(serie "${LEPTON_BOARD_PROBE_SERIAL}")
+  set(origine "LEPTON_BOARD_PROBE_SERIAL")
   if(serie STREQUAL "" AND NOT "${LEPTON_BOARD_STLINK_SERIAL}" STREQUAL "")
     message(DEPRECATION "LEPTON_BOARD_STLINK_SERIAL est remplacée par LEPTON_BOARD_PROBE_SERIAL "
                         "(ENV-45) : valeur ${LEPTON_BOARD_STLINK_SERIAL} reprise")
     set(serie "${LEPTON_BOARD_STLINK_SERIAL}")
   endif()
+  if(serie STREQUAL "" AND series)
+    list(GET series 0 serie)
+    list(GET cartes 0 carte)
+    set(origine "carte ${carte}, fichier de sondes du poste")
+    message(STATUS "Lepton : sonde de la carte ${carte} : ${serie} (${LEPTON_POSTE_SONDES})")
+  endif()
   if(serie STREQUAL "")
+    set(LEPTON_BOARD_PROBE_SERIALS "${series}" PARENT_SCOPE)
     set(${sortie} ${cfg_bsp} PARENT_SCOPE)
     return()
   endif()
@@ -336,10 +374,13 @@ function(_lepton_sonde_cfg sortie nom cfg_bsp)
     message(FATAL_ERROR "LEPTON_BOARD_PROBE_SERIAL « ${serie} » : numéro de série attendu "
                         "(lettres, chiffres, . _ : -), tel qu'OpenOCD l'affiche")
   endif()
+  list(REMOVE_ITEM series ${serie})
+  list(PREPEND series ${serie})
+  set(LEPTON_BOARD_PROBE_SERIALS "${series}" PARENT_SCOPE)
   set(cfg ${CMAKE_BINARY_DIR}/openocd-${nom}.cfg)
   file(CONFIGURE OUTPUT ${cfg} @ONLY CONTENT
-"# généré par cmake/lepton_greffons.cmake du noyau (LEPTON_BOARD_PROBE_SERIAL) : ne pas éditer
-echo \"Lepton : sonde demandée ${serie} (LEPTON_BOARD_PROBE_SERIAL)\"
+"# généré par cmake/lepton_greffons.cmake du noyau (numéro de série de la sonde, ${origine}) : ne pas éditer
+echo \"Lepton : sonde demandée ${serie} (${origine})\"
 source {${cfg_bsp}}
 adapter serial ${serie}
 ")
@@ -390,7 +431,9 @@ endfunction()
 # LEPTON_BOARD_FAMILLE, LEPTON_BOARD_MEMORY_LD, LEPTON_BOARD_CPU_FREQ,
 # LEPTON_BOARD_KERNEL_CONFIG_HEADER (relatif au trunk, pour mklepton), LEPTON_QEMU_MACHINE,
 # LEPTON_BOARD_OPENOCD_CFG (cfg OpenOCD de la cible flash et des tests : champ openocd, un seul
-# fichier, ou cfg générée si LEPTON_BOARD_PROBE_SERIAL est posée), LEPTON_BOARD_OPENOCD_CFG_BSP
+# fichier, ou cfg générée si un numéro de série est trouvé : LEPTON_BOARD_PROBE_SERIAL, sinon fichier de
+# sondes du poste, EP-6), LEPTON_BOARD_PROBE_SERIALS (numéro retenu, puis ceux des autres cartes du BSP),
+# LEPTON_BOARD_OPENOCD_CFG_BSP
 # (sans numéro de sonde : champ openocd, ou, BSP à openocd_cible, cfg composée de l'interface de la
 # sonde LEPTON_BOARD_PROBE et de la cible, EP-5 ; base d'une cfg propre au BSP, ex. carte paire),
 # LEPTON_BOARD_SONDE (sonde retenue),
@@ -435,6 +478,7 @@ function(lepton_greffons_carte nom)
   set(LEPTON_BOARD_OPENOCD_CFG PARENT_SCOPE)
   set(LEPTON_BOARD_OPENOCD_CFG_BSP PARENT_SCOPE)
   set(LEPTON_BOARD_SONDE PARENT_SCOPE)
+  set(LEPTON_BOARD_PROBE_SERIALS PARENT_SCOPE)
   if(n EQUAL 1)
     _lepton_greffon_fichier(cfg ${nom} ${${b}_OPENOCD})
     set(cfg_bsp ${LEPTON_SRC}/${cfg})
@@ -446,6 +490,7 @@ function(lepton_greffons_carte nom)
     set(LEPTON_BOARD_OPENOCD_CFG_BSP ${cfg_bsp} PARENT_SCOPE)
     _lepton_sonde_cfg(cfg ${nom} ${cfg_bsp})
     set(LEPTON_BOARD_OPENOCD_CFG ${cfg} PARENT_SCOPE)
+    set(LEPTON_BOARD_PROBE_SERIALS "${LEPTON_BOARD_PROBE_SERIALS}" PARENT_SCOPE)
   endif()
   set(demarrage)
   foreach(fichier IN LISTS ${b}_DEMARRAGE)
@@ -604,7 +649,7 @@ endfunction()
 # LEPTON_GREFFON_TEST_NOM (nom du greffon), LEPTON_TESTS_NOYAU (tests/ du greffon noyau dans le
 # trunk : smoke_lsh.py, kal_openocd.py), et celles de la carte (LEPTON_QEMU_MACHINE, LEPTON_QEMU_ARM,
 # LEPTON_BOARD_SERIAL_PORT, LEPTON_OPENOCD, LEPTON_BOARD_OPENOCD_CFG, LEPTON_BOARD_OPENOCD_CFG_BSP,
-# LEPTON_BOARD_UNAME_MACHINE).
+# LEPTON_BOARD_PROBE_SERIALS, LEPTON_BOARD_UNAME_MACHINE).
 function(lepton_greffons_tests)
   set(LEPTON_TESTS_NOYAU ${CMAKE_SOURCE_DIR}/tests)
   foreach(nom IN LISTS LEPTON_GREFFONS)
